@@ -52,7 +52,7 @@ public actor DeepLinkClient {
             guard let self else { return }
             do {
                 try await self.registerInstallation()
-                let outcome = try await self.matchDeferredLink()
+                let outcome = try await self.retryDeferredMatch()
                 if case .matched(let link) = outcome {
                     await self.deliver(link)
                 }
@@ -60,6 +60,7 @@ public actor DeepLinkClient {
                 // Startup work is deliberately non-fatal. The host can call start() again
                 // after its own retry policy or use the explicit methods below.
             }
+            await self.clearStartupTask()
         }
     }
 
@@ -151,13 +152,17 @@ public actor DeepLinkClient {
         onLink?(link)
     }
 
+    private func clearStartupTask() {
+        startupTask = nil
+    }
+
     private func request<Body: Encodable, Response: Decodable>(
         path: String, body: Body
     ) async throws -> Response {
         var url = options.apiBaseURL
         url.append(path: "v1")
         url.append(path: "sdk")
-        url.append(path: path)
+        url.append(path: path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
