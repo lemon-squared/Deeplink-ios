@@ -8,13 +8,16 @@ public struct DeepLinkOptions: Sendable {
     public let publishableKey: String
     public let sdkVersion: String
     public let appVersion: String?
+    public let customSchemes: Set<String>
 
     public init(apiBaseURL: URL, publishableKey: String, sdkVersion: String = "0.1.0",
-                appVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) {
+                appVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+                customSchemes: Set<String> = []) {
         self.apiBaseURL = apiBaseURL
         self.publishableKey = publishableKey
         self.sdkVersion = sdkVersion
         self.appVersion = appVersion
+        self.customSchemes = Set(customSchemes.map { $0.lowercased() })
     }
 }
 
@@ -68,9 +71,33 @@ public actor DeepLinkClient {
     }
 
     public func handleIncomingURL(_ url: URL) async throws -> DeepLink? {
-        let link = try await resolve(url: url)
+        let scheme = url.scheme?.lowercased() ?? ""
+        let link: DeepLink?
+        if scheme == "http" || scheme == "https" {
+            link = try await resolve(url: url)
+        } else if options.customSchemes.contains(scheme) {
+            link = makeCustomSchemeLink(url)
+        } else {
+            throw DeepLinkError.invalidConfiguration
+        }
         if let link { deliver(link) }
         return link
+    }
+
+    private func makeCustomSchemeLink(_ url: URL) -> DeepLink {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let grouped = Dictionary(grouping: items, by: \\.name)
+        let params = grouped.mapValues { values -> ParameterValue in
+            let strings = values.compactMap(\\.value)
+            return strings.count == 1 ? .string(strings[0]) : .strings(strings)
+        }
+        return DeepLink(
+            id: "scheme:\\(url.scheme?.lowercased() ?? "custom")",
+            url: url,
+            pathname: url.path,
+            params: params,
+            matchType: "direct"
+        )
     }
 
     public func resolve(url: URL) async throws -> DeepLink? {
