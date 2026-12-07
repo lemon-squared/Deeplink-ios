@@ -36,14 +36,18 @@ public actor DeepLinkClient {
     /// Called when an initial or deferred link has been resolved. Navigation remains the host app's responsibility.
     public var onLink: (@MainActor @Sendable (DeepLink) -> Void)?
 
+    private let clipboardURLProvider: @Sendable () async -> String?
+
     public init(options: DeepLinkOptions, session: URLSession = .shared,
-                userDefaults: UserDefaults = .standard) throws {
+                userDefaults: UserDefaults = .standard,
+                clipboardURLProvider: (@Sendable () async -> String?)? = nil) throws {
         guard options.apiBaseURL.scheme == "https" || options.apiBaseURL.scheme == "http",
               !options.publishableKey.isEmpty else {
             throw DeepLinkError.invalidConfiguration
         }
         self.options = options
         self.session = session
+        self.clipboardURLProvider = clipboardURLProvider ?? { await Self.readClipboardURLFromPasteboard() }
         if let existing = userDefaults.string(forKey: Self.sharedInstallationKey),
            UUID(uuidString: existing) != nil {
             installationId = existing
@@ -163,24 +167,36 @@ public actor DeepLinkClient {
         }
     }
 
-    #if canImport(UIKit)
-    /// Detect a URL before reading pasteboard content. Arbitrary copied text is never sent.
+    /// Uses an injectable provider so clipboard matching can be tested without a device.
+    /// The provider must return only a validated HTTP(S) URL, never arbitrary clipboard text.
     private func readClipboardURL() async -> String? {
         if didReadClipboard { return cachedClipboardURL }
         didReadClipboard = true
+        guard let candidate = await clipboardURLProvider(),
+              let value = URL(string: candidate),
+              ["http", "https"].contains(value.scheme?.lowercased() ?? ""),
+              value.host != nil else { return nil }
+        cachedClipboardURL = value.absoluteString
+        return cachedClipboardURL
+    }
+
+    #if canImport(UIKit)
+    @MainActor
+    private static func readClipboardURLFromPasteboard() async -> String? {
         let pasteboard = UIPasteboard.general
-        let pattern: Set<PartialKeyPath<UIPasteboard.DetectedValues>> = [\.probableWebURL]
+        let pattern: Set<PartialKeyPath<UIPasteboard.DetectedValues>> = [\\.probableWebURL]
         do {
             let detected = try await pasteboard.detectedPatterns(for: pattern)
-            guard detected.contains(\.probableWebURL) else { return nil }
+            guard detected.contains(\\.probableWebURL) else { return nil }
             let values = try await pasteboard.detectedValues(for: pattern)
             guard let value = URL(string: values.probableWebURL),
                   ["http", "https"].contains(value.scheme?.lowercased() ?? ""),
                   value.host != nil else { return nil }
-            cachedClipboardURL = value.absoluteString
-            return cachedClipboardURL
+            return value.absoluteString
         } catch { return nil }
     }
+    #else
+    private static func readClipboardURLFromPasteboard() async -> String? { nil }
     #endif
 
     public func track(name: String, properties: [String: JSONValue] = [:]) async throws {
