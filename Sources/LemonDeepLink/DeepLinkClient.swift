@@ -56,10 +56,7 @@ public actor DeepLinkClient {
             guard let self else { return }
             do {
                 try await self.registerInstallation()
-                let outcome = try await self.retryDeferredMatch()
-                if case .matched(let link) = outcome {
-                    await self.deliver(link)
-                }
+                _ = try await self.retryDeferredMatch()
             } catch {
                 // Startup work is deliberately non-fatal. The host can call start() again
                 // after its own retry policy or use the explicit methods below.
@@ -104,8 +101,8 @@ public actor DeepLinkClient {
             locale: Locale.current.identifier,
             timezone: TimeZone.current.identifier,
             osVersion: UIDevice.current.systemVersion,
-            screen: ScreenSize(width: Int(screen.width * UIScreen.main.scale),
-                               height: Int(screen.height * UIScreen.main.scale))
+            screen: ScreenSize(width: Int(screen.width),
+                               height: Int(screen.height))
         )
         let body = DeferredMatchRequest(
             installationId: installationId,
