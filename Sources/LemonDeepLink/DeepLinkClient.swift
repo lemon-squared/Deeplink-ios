@@ -86,13 +86,13 @@ public actor DeepLinkClient {
 
     private func makeCustomSchemeLink(_ url: URL) -> DeepLink {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let grouped = Dictionary(grouping: items, by: \\.name)
+        let grouped = Dictionary(grouping: items, by: \.name)
         let params = grouped.mapValues { values -> ParameterValue in
-            let strings = values.compactMap(\\.value)
+            let strings = values.compactMap(\.value)
             return strings.count == 1 ? .string(strings[0]) : .strings(strings)
         }
         return DeepLink(
-            id: "scheme:\\(url.scheme?.lowercased() ?? "custom")",
+            id: "scheme:\(url.scheme?.lowercased() ?? "custom")",
             url: url,
             pathname: url.path,
             params: params,
