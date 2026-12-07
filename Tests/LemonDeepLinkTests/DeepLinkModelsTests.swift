@@ -40,6 +40,14 @@ final class DeepLinkModelsTests: XCTestCase {
         XCTAssertEqual(link?.matchType, "direct")
     }
 
+    func testClipboardMatchingIsEnabledByDefaultAndCanBeDisabled() {
+        let baseURL = URL(string: "https://api.example.com")!
+        let defaultOptions = DeepLinkOptions(apiBaseURL: baseURL, publishableKey: "test_key")
+        let disabledOptions = DeepLinkOptions(apiBaseURL: baseURL, publishableKey: "test_key", shouldUseClipboard: false)
+        XCTAssertTrue(defaultOptions.shouldUseClipboard)
+        XCTAssertFalse(disabledOptions.shouldUseClipboard)
+    }
+
     func testDeferredOutcomesAreEquatable() {
         XCTAssertEqual(DeferredMatchOutcome.notFirstLaunch, .notFirstLaunch)
         XCTAssertEqual(DeferredMatchOutcome.processing(retryAfterMilliseconds: 500),
