@@ -134,20 +134,27 @@ public actor DeepLinkClient {
 
     public func matchDeferredLink() async throws -> DeferredMatchOutcome {
         #if canImport(UIKit)
-        let screen = UIScreen.main.bounds
-        let context: MatchContext? = MatchContext(
+        let bounds = UIScreen.main.bounds
+        let screen: ScreenSize? = ScreenSize(
+            width: Int(bounds.width), height: Int(bounds.height), scale: bounds.scale
+        )
+        let osVersion = UIDevice.current.systemVersion
+        let deviceModel = UIDevice.current.model
+        #else
+        let screen: ScreenSize? = nil
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        let deviceModel = "unknown"
+        #endif
+        let context = MatchContext(
             locale: Locale.current.identifier,
             timezone: TimeZone.current.identifier,
-            osVersion: UIDevice.current.systemVersion,
+            osVersion: osVersion,
             userAgent: "ios",
-            deviceModel: UIDevice.current.model,
+            deviceModel: deviceModel,
             languages: Locale.preferredLanguages,
-            screen: ScreenSize(width: Int(screen.width), height: Int(screen.height), scale: screen.scale),
+            screen: screen,
             clipboardUrl: options.shouldUseClipboard ? await readClipboardURL() : nil
         )
-        #else
-        let context: MatchContext? = nil
-        #endif
         let body = DeferredMatchRequest(
             installationId: installationId,
             platform: "ios",
@@ -279,7 +286,7 @@ private struct MatchContext: Encodable {
     let userAgent: String
     let deviceModel: String
     let languages: [String]
-    let screen: ScreenSize
+    let screen: ScreenSize?
     let clipboardUrl: String?
 }
 private struct DeferredMatchRequest: Encodable {
