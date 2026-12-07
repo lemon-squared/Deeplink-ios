@@ -135,7 +135,7 @@ public actor DeepLinkClient {
             locale: Locale.current.identifier,
             timezone: TimeZone.current.identifier,
             osVersion: UIDevice.current.systemVersion,
-            userAgent: "ios",
+            userAgent: nil,
             deviceModel: UIDevice.current.model,
             languages: Locale.preferredLanguages,
             screen: ScreenSize(width: Int(screen.width), height: Int(screen.height), scale: screen.scale),
@@ -260,7 +260,7 @@ private struct MatchContext: Encodable {
     let locale: String
     let timezone: String
     let osVersion: String
-    let userAgent: String
+    let userAgent: String?
     let deviceModel: String
     let languages: [String]
     let screen: ScreenSize
