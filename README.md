@@ -20,20 +20,21 @@ import LemonDeepLink
 let deepLinkClient = try DeepLinkClient(
     options: DeepLinkOptions(
         apiBaseURL: URL(string: "https://api.example.com")!,
-        publishableKey: "YOUR_PUBLISHABLE_KEY"
+        publishableKey: "YOUR_PUBLISHABLE_KEY",
+        customSchemes: ["myapp"]
     )
 )
 
 Task {
     await deepLinkClient.setLinkHandler { link in
         // The host app owns navigation.
-        print("Open: \\(link.url)")
+        print("Open: \(link.url)")
     }
     await deepLinkClient.start()
 }
 ```
 
-Call `handleIncomingURL(_:)` from your Universal Link / URL handling integration. The SDK resolves the URL and invokes `onLink`; it never navigates on behalf of the host app.
+Call `handleIncomingURL(_:)` from your Universal Link / URL handling integration. The SDK resolves HTTP(S) links through the API and parses only explicitly configured custom schemes locally. It invokes `onLink`; it never navigates on behalf of the host app.
 
 Available async operations:
 
