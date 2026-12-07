@@ -30,7 +30,7 @@ public actor DeepLinkClient {
     private var startupTask: Task<Void, Never>?
 
     /// Called when an initial or deferred link has been resolved. Navigation remains the host app's responsibility.
-    public var onLink: (@Sendable (DeepLink) -> Void)?
+    public var onLink: (@MainActor @Sendable (DeepLink) -> Void)?
 
     public init(options: DeepLinkOptions, session: URLSession = .shared,
                 userDefaults: UserDefaults = .standard) throws {
@@ -51,7 +51,7 @@ public actor DeepLinkClient {
     }
 
     /// Starts registration and deferred matching in the background; it never blocks app launch.
-    public func setLinkHandler(_ handler: (@Sendable (DeepLink) -> Void)?) {
+    public func setLinkHandler(_ handler: (@MainActor @Sendable (DeepLink) -> Void)?) {
         onLink = handler
     }
 
@@ -182,7 +182,8 @@ public actor DeepLinkClient {
     }
 
     private func deliver(_ link: DeepLink) {
-        onLink?(link)
+        let handler = onLink
+        Task { @MainActor in handler?(link) }
     }
 
     private func clearStartupTask() {
