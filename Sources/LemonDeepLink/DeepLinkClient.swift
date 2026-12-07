@@ -46,6 +46,10 @@ public actor DeepLinkClient {
     }
 
     /// Starts registration and deferred matching in the background; it never blocks app launch.
+    public func setLinkHandler(_ handler: (@Sendable (DeepLink) -> Void)?) {
+        onLink = handler
+    }
+
     public func start() {
         guard startupTask == nil else { return }
         startupTask = Task { [weak self] in
@@ -139,7 +143,7 @@ public actor DeepLinkClient {
         for attempt in 0..<max(1, maxAttempts) {
             let outcome = try await matchDeferredLink()
             if case .processing(let delay) = outcome, attempt < maxAttempts - 1 {
-                try await Task.sleep(for: .milliseconds(max(250, delay)))
+                try await Task.sleep(nanoseconds: UInt64(max(250, delay)) * 1_000_000)
                 continue
             }
             if case .matched(let link) = outcome { deliver(link) }
