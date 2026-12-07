@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(UIKit)
 import UIKit
+#endif
 
 public struct DeepLinkOptions: Sendable {
     public let apiBaseURL: URL
@@ -96,14 +98,17 @@ public actor DeepLinkClient {
     }
 
     public func matchDeferredLink() async throws -> DeferredMatchOutcome {
+        #if canImport(UIKit)
         let screen = UIScreen.main.bounds
-        let context = MatchContext(
+        let context: MatchContext? = MatchContext(
             locale: Locale.current.identifier,
             timezone: TimeZone.current.identifier,
             osVersion: UIDevice.current.systemVersion,
-            screen: ScreenSize(width: Int(screen.width),
-                               height: Int(screen.height))
+            screen: ScreenSize(width: Int(screen.width), height: Int(screen.height))
         )
+        #else
+        let context: MatchContext? = nil
+        #endif
         let body = DeferredMatchRequest(
             installationId: installationId,
             platform: "ios",
@@ -199,7 +204,7 @@ private struct MatchContext: Encodable {
     let locale: String; let timezone: String; let osVersion: String; let screen: ScreenSize
 }
 private struct DeferredMatchRequest: Encodable {
-    let installationId: String; let platform: String; let context: MatchContext
+    let installationId: String; let platform: String; let context: MatchContext?
 }
 private struct DeferredMatchPayload: Decodable {
     let status: String; let link: DeepLink?; let reason: String?; let retryAfterMs: Int?
