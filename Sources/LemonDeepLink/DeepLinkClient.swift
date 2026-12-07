@@ -30,6 +30,8 @@ public actor DeepLinkClient {
     private let session: URLSession
     private let installationId: String
     private var startupTask: Task<Void, Never>?
+    private var didReadClipboard = false
+    private var cachedClipboardURL: String?
 
     /// Called when an initial or deferred link has been resolved. Navigation remains the host app's responsibility.
     public var onLink: (@MainActor @Sendable (DeepLink) -> Void)?
@@ -164,6 +166,8 @@ public actor DeepLinkClient {
     #if canImport(UIKit)
     /// Detect a URL before reading pasteboard content. Arbitrary copied text is never sent.
     private func readClipboardURL() async -> String? {
+        if didReadClipboard { return cachedClipboardURL }
+        didReadClipboard = true
         let pasteboard = UIPasteboard.general
         let pattern: Set<PartialKeyPath<UIPasteboard.DetectedValues>> = [\.probableWebURL]
         do {
@@ -173,7 +177,8 @@ public actor DeepLinkClient {
             guard let value = URL(string: values.probableWebURL),
                   ["http", "https"].contains(value.scheme?.lowercased() ?? ""),
                   value.host != nil else { return nil }
-            return value.absoluteString
+            cachedClipboardURL = value.absoluteString
+            return cachedClipboardURL
         } catch { return nil }
     }
     #endif
