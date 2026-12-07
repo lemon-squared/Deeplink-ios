@@ -1,0 +1,204 @@
+import Foundation
+import UIKit
+
+public struct DeepLinkOptions: Sendable {
+    public let apiBaseURL: URL
+    public let publishableKey: String
+    public let sdkVersion: String
+    public let appVersion: String?
+
+    public init(apiBaseURL: URL, publishableKey: String, sdkVersion: String = "0.1.0",
+                appVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) {
+        self.apiBaseURL = apiBaseURL
+        self.publishableKey = publishableKey
+        self.sdkVersion = sdkVersion
+        self.appVersion = appVersion
+    }
+}
+
+public actor DeepLinkClient {
+    public static let sharedInstallationKey = "co.lemonsquared.deeplink.installation-id"
+
+    private let options: DeepLinkOptions
+    private let session: URLSession
+    private let installationId: String
+    private var startupTask: Task<Void, Never>?
+
+    /// Called when an initial or deferred link has been resolved. Navigation remains the host app's responsibility.
+    public var onLink: (@Sendable (DeepLink) -> Void)?
+
+    public init(options: DeepLinkOptions, session: URLSession = .shared,
+                userDefaults: UserDefaults = .standard) throws {
+        guard options.apiBaseURL.scheme == "https" || options.apiBaseURL.scheme == "http",
+              !options.publishableKey.isEmpty else {
+            throw DeepLinkError.invalidConfiguration
+        }
+        self.options = options
+        self.session = session
+        if let existing = userDefaults.string(forKey: Self.sharedInstallationKey),
+           UUID(uuidString: existing) != nil {
+            installationId = existing
+        } else {
+            let generated = UUID().uuidString.lowercased()
+            userDefaults.set(generated, forKey: Self.sharedInstallationKey)
+            installationId = generated
+        }
+    }
+
+    /// Starts registration and deferred matching in the background; it never blocks app launch.
+    public func start() {
+        guard startupTask == nil else { return }
+        startupTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.registerInstallation()
+                let outcome = try await self.matchDeferredLink()
+                if case .matched(let link) = outcome {
+                    await self.deliver(link)
+                }
+            } catch {
+                // Startup work is deliberately non-fatal. The host can call start() again
+                // after its own retry policy or use the explicit methods below.
+            }
+        }
+    }
+
+    public func handleIncomingURL(_ url: URL) async throws -> DeepLink? {
+        let link = try await resolve(url: url)
+        if let link { deliver(link) }
+        return link
+    }
+
+    public func resolve(url: URL) async throws -> DeepLink? {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            throw DeepLinkError.invalidConfiguration
+        }
+        let response: DataEnvelope<DeepLink> = try await request(
+            path: "/resolve",
+            body: ResolveRequest(url: url.absoluteString)
+        )
+        return response.data
+    }
+
+    public func registerInstallation() async throws {
+        let body = InstallationRequest(
+            installationId: installationId,
+            platform: "ios",
+            appVersion: options.appVersion,
+            sdkVersion: options.sdkVersion,
+            firstLaunch: true,
+            locale: Locale.current.identifier,
+            timezone: TimeZone.current.identifier
+        )
+        let _: DataEnvelope<RegistrationResult> = try await request(path: "/installations", body: body)
+    }
+
+    public func matchDeferredLink() async throws -> DeferredMatchOutcome {
+        let screen = UIScreen.main.bounds
+        let context = MatchContext(
+            locale: Locale.current.identifier,
+            timezone: TimeZone.current.identifier,
+            osVersion: UIDevice.current.systemVersion,
+            screen: ScreenSize(width: Int(screen.width * UIScreen.main.scale),
+                               height: Int(screen.height * UIScreen.main.scale))
+        )
+        let body = DeferredMatchRequest(
+            installationId: installationId,
+            platform: "ios",
+            context: context
+        )
+        let response: DataEnvelope<DeferredMatchPayload> = try await request(path: "/deferred-match", body: body)
+        switch response.data.status {
+        case "matched":
+            guard let link = response.data.link else { throw DeepLinkError.invalidResponse }
+            return .matched(link)
+        case "not_first_launch":
+            return .notFirstLaunch
+        case "processing":
+            return .processing(retryAfterMilliseconds: response.data.retryAfterMs ?? 1_000)
+        default:
+            return .noMatch(reason: response.data.reason ?? "no_candidate")
+        }
+    }
+
+    public func track(name: String, properties: [String: JSONValue] = [:]) async throws {
+        let body = EventRequest(
+            eventId: UUID().uuidString.lowercased(),
+            name: name,
+            occurredAt: ISO8601DateFormatter().string(from: Date()),
+            platform: "ios",
+            sdkVersion: options.sdkVersion,
+            installationId: installationId,
+            properties: properties
+        )
+        let _: DataEnvelope<AcceptedResult> = try await request(path: "/events", body: body)
+    }
+
+    public func retryDeferredMatch(maxAttempts: Int = 3) async throws -> DeferredMatchOutcome {
+        for attempt in 0..<max(1, maxAttempts) {
+            let outcome = try await matchDeferredLink()
+            if case .processing(let delay) = outcome, attempt < maxAttempts - 1 {
+                try await Task.sleep(for: .milliseconds(max(250, delay)))
+                continue
+            }
+            if case .matched(let link) = outcome { deliver(link) }
+            return outcome
+        }
+        return .noMatch(reason: "no_candidate")
+    }
+
+    private func deliver(_ link: DeepLink) {
+        onLink?(link)
+    }
+
+    private func request<Body: Encodable, Response: Decodable>(
+        path: String, body: Body
+    ) async throws -> Response {
+        var url = options.apiBaseURL
+        url.append(path: "v1")
+        url.append(path: "sdk")
+        url.append(path: path)
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(options.publishableKey, forHTTPHeaderField: "x-deeplink-key")
+        request.timeoutInterval = 8
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw DeepLinkError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            let message = (try? JSONDecoder().decode(APIErrorEnvelope.self, from: data).error.message)
+                ?? "Request failed"
+            throw DeepLinkError.http(status: http.statusCode, message: message)
+        }
+        guard let decoded = try? JSONDecoder().decode(Response.self, from: data) else {
+            throw DeepLinkError.invalidResponse
+        }
+        return decoded
+    }
+}
+
+private struct DataEnvelope<T: Decodable>: Decodable { let data: T }
+private struct APIErrorEnvelope: Decodable { let error: APIErrorBody }
+private struct APIErrorBody: Decodable { let message: String }
+private struct ResolveRequest: Encodable { let url: String }
+private struct RegistrationResult: Decodable { let registered: Bool; let installationId: String }
+private struct AcceptedResult: Decodable { let accepted: Bool }
+private struct InstallationRequest: Encodable {
+    let installationId: String; let platform: String; let appVersion: String?
+    let sdkVersion: String; let firstLaunch: Bool; let locale: String; let timezone: String
+}
+private struct ScreenSize: Encodable { let width: Int; let height: Int }
+private struct MatchContext: Encodable {
+    let locale: String; let timezone: String; let osVersion: String; let screen: ScreenSize
+}
+private struct DeferredMatchRequest: Encodable {
+    let installationId: String; let platform: String; let context: MatchContext
+}
+private struct DeferredMatchPayload: Decodable {
+    let status: String; let link: DeepLink?; let reason: String?; let retryAfterMs: Int?
+}
+private struct EventRequest: Encodable {
+    let eventId: String; let name: String; let occurredAt: String; let platform: String
+    let sdkVersion: String; let installationId: String; let properties: [String: JSONValue]
+}
