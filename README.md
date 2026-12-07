@@ -21,7 +21,8 @@ let deepLinkClient = try DeepLinkClient(
     options: DeepLinkOptions(
         apiBaseURL: URL(string: "https://api.example.com")!,
         publishableKey: "YOUR_PUBLISHABLE_KEY",
-        customSchemes: ["myapp"]
+        customSchemes: ["myapp"],
+        shouldUseClipboard: true
     )
 )
 
@@ -48,13 +49,13 @@ Available async operations:
 
 - Universal Link resolution and typed link delivery
 - Installation registration with a stable, random installation UUID
-- Privacy-respecting, best-effort deferred-link matching
+- Weighted, best-effort deferred-link matching using IP equality, device/OS signals, screen size/scale, locale/language/timezone and an optional clipboard URL signal
 - First-party SDK event ingestion
 - Bounded network requests and retry handling for in-progress matching
 
 ## Platform behaviour and privacy
 
-iOS does not provide a general-purpose deterministic install referrer. Deferred matching is therefore best-effort. The SDK sends only coarse locale, timezone, OS version and screen dimensions for matching. It does not use IP-based matching, device fingerprinting, private APIs, advertising IDs or forced clipboard access.
+iOS does not provide a general-purpose deterministic install referrer, so matching combines short-lived server-derived IP equality with device-family, OS version, screen size/scale, locale/language and timezone signals. The SDK also supports clipboard-assisted matching, enabled by default (`shouldUseClipboard: true`). It first asks iOS to detect whether the pasteboard contains a probable web URL; only then does it read the URL, validate that it is HTTP(S), and send that URL for matching. Arbitrary copied text is never transmitted.\n\nThe iOS redirect page offers a **Copy link & continue** action. Users can continue without copying. If a URL was copied, reading it on first app launch may display the system paste-permission prompt; users can decline, in which case probabilistic matching continues without the clipboard signal. Set `shouldUseClipboard: false` to disable clipboard access.\n\nIP addresses are obtained by the API/redirect servers, converted to keyed HMAC digests, and stored in a separate matching-signal collection that expires with the 30-minute matching window. Raw IP addresses are not persisted by the matching pipeline. Configure the same `DEEPLINK_MATCHING_HMAC_SECRET` (at least 32 characters) in both API and redirect services. Do not expose either service directly behind a proxy that rewrites client addresses unless the deployment is configured to preserve a consistent, trusted client IP.
 
 Startup registration and matching run asynchronously and do not block application launch. Network failures and no-match outcomes are non-fatal. The host app remains responsible for navigation and can explicitly retry deferred matching.
 
