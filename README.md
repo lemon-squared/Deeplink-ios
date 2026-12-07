@@ -25,7 +25,7 @@ let deepLinkClient = try DeepLinkClient(
 )
 
 Task {
-    await deepLinkClient.onLink = { link in
+    await deepLinkClient.setLinkHandler { link in
         // The host app owns navigation.
         print("Open: \\(link.url)")
     }
