@@ -9,15 +9,17 @@ public struct DeepLinkOptions: Sendable {
     public let sdkVersion: String
     public let appVersion: String?
     public let customSchemes: Set<String>
+    public let shouldUseClipboard: Bool
 
     public init(apiBaseURL: URL, publishableKey: String, sdkVersion: String = "0.1.0",
                 appVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-                customSchemes: Set<String> = []) {
+                customSchemes: Set<String> = [], shouldUseClipboard: Bool = true) {
         self.apiBaseURL = apiBaseURL
         self.publishableKey = publishableKey
         self.sdkVersion = sdkVersion
         self.appVersion = appVersion
         self.customSchemes = Set(customSchemes.map { $0.lowercased() })
+        self.shouldUseClipboard = shouldUseClipboard
     }
 }
 
@@ -131,7 +133,10 @@ public actor DeepLinkClient {
             locale: Locale.current.identifier,
             timezone: TimeZone.current.identifier,
             osVersion: UIDevice.current.systemVersion,
-            screen: ScreenSize(width: Int(screen.width), height: Int(screen.height))
+            deviceModel: UIDevice.current.model,
+            languages: Locale.preferredLanguages,
+            screen: ScreenSize(width: Int(screen.width), height: Int(screen.height), scale: screen.scale),
+            clipboardUrl: options.shouldUseClipboard ? await readClipboardURL() : nil
         )
         #else
         let context: MatchContext? = nil
@@ -154,6 +159,23 @@ public actor DeepLinkClient {
             return .noMatch(reason: response.data.reason ?? "no_candidate")
         }
     }
+
+    #if canImport(UIKit)
+    /// Detect a URL before reading pasteboard content. Arbitrary copied text is never sent.
+    private func readClipboardURL() async -> String? {
+        let pasteboard = UIPasteboard.general
+        let pattern: Set<PartialKeyPath<UIPasteboard.DetectedValues>> = [\\.probableWebURL]
+        do {
+            let detected = try await pasteboard.detectedPatterns(for: pattern)
+            guard detected.contains(\\.probableWebURL) else { return nil }
+            let values = try await pasteboard.detectedValues(for: pattern)
+            guard let value = URL(string: values.probableWebURL),
+                  ["http", "https"].contains(value.scheme?.lowercased() ?? ""),
+                  value.host != nil else { return nil }
+            return value.absoluteString
+        } catch { return nil }
+    }
+    #endif
 
     public func track(name: String, properties: [String: JSONValue] = [:]) async throws {
         let body = EventRequest(
@@ -227,9 +249,15 @@ private struct InstallationRequest: Encodable {
     let installationId: String; let platform: String; let appVersion: String?
     let sdkVersion: String; let firstLaunch: Bool; let locale: String; let timezone: String
 }
-private struct ScreenSize: Encodable { let width: Int; let height: Int }
+private struct ScreenSize: Encodable { let width: Int; let height: Int; let scale: Double }
 private struct MatchContext: Encodable {
-    let locale: String; let timezone: String; let osVersion: String; let screen: ScreenSize
+    let locale: String
+    let timezone: String
+    let osVersion: String
+    let deviceModel: String
+    let languages: [String]
+    let screen: ScreenSize
+    let clipboardUrl: String?
 }
 private struct DeferredMatchRequest: Encodable {
     let installationId: String; let platform: String; let context: MatchContext?
