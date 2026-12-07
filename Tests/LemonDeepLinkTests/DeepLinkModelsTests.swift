@@ -24,6 +24,22 @@ final class DeepLinkModelsTests: XCTestCase {
         XCTAssertEqual(link.metadata["priority"], .number(2))
     }
 
+    func testConfiguredCustomSchemeIsResolvedLocally() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let options = DeepLinkOptions(
+            apiBaseURL: URL(string: "https://api.example.com")!,
+            publishableKey: "test_key",
+            customSchemes: ["myapp"]
+        )
+        let client = try DeepLinkClient(options: options, userDefaults: defaults)
+        let link = try await client.handleIncomingURL(URL(string: "myapp://product/42?id=1&id=2")!)
+
+        XCTAssertEqual(link?.id, "scheme:myapp")
+        XCTAssertEqual(link?.pathname, "/42")
+        XCTAssertEqual(link?.params["id"], .strings(["1", "2"]))
+        XCTAssertEqual(link?.matchType, "direct")
+    }
+
     func testDeferredOutcomesAreEquatable() {
         XCTAssertEqual(DeferredMatchOutcome.notFirstLaunch, .notFirstLaunch)
         XCTAssertEqual(DeferredMatchOutcome.processing(retryAfterMilliseconds: 500),
