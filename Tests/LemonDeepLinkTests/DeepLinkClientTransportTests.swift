@@ -16,7 +16,7 @@ final class DeepLinkClientTransportTests: XCTestCase {
         configuration.protocolClasses = [StubURLProtocol.self]
         let session = URLSession(configuration: configuration)
         StubURLProtocol.handler = { request in
-            StubURLProtocol.lastRequestBody = request.httpBody
+            StubURLProtocol.lastRequestBody = StubURLProtocol.body(from: request)
             return Data(#"{"data":{"status":"no_match","reason":"no_candidate"}}"#.utf8)
         }
 
@@ -106,6 +106,21 @@ final class DeepLinkClientTransportTests: XCTestCase {
 private final class StubURLProtocol: URLProtocol {
     static var handler: ((URLRequest) -> Data)?
     static var lastRequestBody: Data?
+
+    static func body(from request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        return data
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
