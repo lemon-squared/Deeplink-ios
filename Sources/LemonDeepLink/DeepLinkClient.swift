@@ -32,18 +32,25 @@ public actor DeepLinkClient {
     private var startupTask: Task<Void, Never>?
     private var didReadClipboard = false
     private var cachedClipboardURL: String?
+    private var didReceiveDirectLink = false
+    private var lastIncomingURL: String?
+    private var lastIncomingAt: Date?
 
     /// Called when an initial or deferred link has been resolved. Navigation remains the host app's responsibility.
     public var onLink: (@MainActor @Sendable (DeepLink) -> Void)?
 
+    private let clipboardURLProvider: @Sendable () async -> String?
+
     public init(options: DeepLinkOptions, session: URLSession = .shared,
-                userDefaults: UserDefaults = .standard) throws {
+                userDefaults: UserDefaults = .standard,
+                clipboardURLProvider: (@Sendable () async -> String?)? = nil) throws {
         guard options.apiBaseURL.scheme == "https" || options.apiBaseURL.scheme == "http",
               !options.publishableKey.isEmpty else {
             throw DeepLinkError.invalidConfiguration
         }
         self.options = options
         self.session = session
+        self.clipboardURLProvider = clipboardURLProvider ?? { await Self.readClipboardURLFromPasteboard() }
         if let existing = userDefaults.string(forKey: Self.sharedInstallationKey),
            UUID(uuidString: existing) != nil {
             installationId = existing
@@ -76,6 +83,20 @@ public actor DeepLinkClient {
 
     public func handleIncomingURL(_ url: URL) async throws -> DeepLink? {
         let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" || options.customSchemes.contains(scheme) else {
+            throw DeepLinkError.invalidConfiguration
+        }
+        let now = Date()
+        if lastIncomingURL == url.absoluteString,
+           let lastIncomingAt,
+           now.timeIntervalSince(lastIncomingAt) < 1.5 {
+            return nil
+        }
+        lastIncomingURL = url.absoluteString
+        lastIncomingAt = now
+        // A direct app/universal link always wins over an in-flight deferred match.
+        didReceiveDirectLink = true
+
         let link: DeepLink?
         if scheme == "http" || scheme == "https" {
             link = try await resolve(url: url)
@@ -130,20 +151,27 @@ public actor DeepLinkClient {
 
     public func matchDeferredLink() async throws -> DeferredMatchOutcome {
         #if canImport(UIKit)
-        let screen = UIScreen.main.bounds
-        let context: MatchContext? = MatchContext(
+        let bounds = UIScreen.main.bounds
+        let screen: ScreenSize? = ScreenSize(
+            width: Int(bounds.width), height: Int(bounds.height), scale: bounds.scale
+        )
+        let osVersion = UIDevice.current.systemVersion
+        let deviceModel = UIDevice.current.model
+        #else
+        let screen: ScreenSize? = nil
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        let deviceModel = "unknown"
+        #endif
+        let context = MatchContext(
             locale: Locale.current.identifier,
             timezone: TimeZone.current.identifier,
-            osVersion: UIDevice.current.systemVersion,
+            osVersion: osVersion,
             userAgent: "ios",
-            deviceModel: UIDevice.current.model,
+            deviceModel: deviceModel,
             languages: Locale.preferredLanguages,
-            screen: ScreenSize(width: Int(screen.width), height: Int(screen.height), scale: screen.scale),
+            screen: screen,
             clipboardUrl: options.shouldUseClipboard ? await readClipboardURL() : nil
         )
-        #else
-        let context: MatchContext? = nil
-        #endif
         let body = DeferredMatchRequest(
             installationId: installationId,
             platform: "ios",
@@ -163,11 +191,22 @@ public actor DeepLinkClient {
         }
     }
 
-    #if canImport(UIKit)
-    /// Detect a URL before reading pasteboard content. Arbitrary copied text is never sent.
+    /// Uses an injectable provider so clipboard matching can be tested without a device.
+    /// The provider must return only a validated HTTP(S) URL, never arbitrary clipboard text.
     private func readClipboardURL() async -> String? {
         if didReadClipboard { return cachedClipboardURL }
         didReadClipboard = true
+        guard let candidate = await clipboardURLProvider(),
+              let value = URL(string: candidate),
+              ["http", "https"].contains(value.scheme?.lowercased() ?? ""),
+              value.host != nil else { return nil }
+        cachedClipboardURL = value.absoluteString
+        return cachedClipboardURL
+    }
+
+    #if canImport(UIKit)
+    @MainActor
+    private static func readClipboardURLFromPasteboard() async -> String? {
         let pasteboard = UIPasteboard.general
         let pattern: Set<PartialKeyPath<UIPasteboard.DetectedValues>> = [\.probableWebURL]
         do {
@@ -177,10 +216,11 @@ public actor DeepLinkClient {
             guard let value = URL(string: values.probableWebURL),
                   ["http", "https"].contains(value.scheme?.lowercased() ?? ""),
                   value.host != nil else { return nil }
-            cachedClipboardURL = value.absoluteString
-            return cachedClipboardURL
+            return value.absoluteString
         } catch { return nil }
     }
+    #else
+    private static func readClipboardURLFromPasteboard() async -> String? { nil }
     #endif
 
     public func track(name: String, properties: [String: JSONValue] = [:]) async throws {
@@ -203,7 +243,7 @@ public actor DeepLinkClient {
                 try await Task.sleep(nanoseconds: UInt64(max(250, delay)) * 1_000_000)
                 continue
             }
-            if case .matched(let link) = outcome { deliver(link) }
+            if case .matched(let link) = outcome, !didReceiveDirectLink { deliver(link) }
             return outcome
         }
         return .noMatch(reason: "no_candidate")
@@ -263,7 +303,7 @@ private struct MatchContext: Encodable {
     let userAgent: String
     let deviceModel: String
     let languages: [String]
-    let screen: ScreenSize
+    let screen: ScreenSize?
     let clipboardUrl: String?
 }
 private struct DeferredMatchRequest: Encodable {
