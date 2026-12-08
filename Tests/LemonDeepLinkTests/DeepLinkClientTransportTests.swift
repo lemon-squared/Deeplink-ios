@@ -81,7 +81,7 @@ final class DeepLinkClientTransportTests: XCTestCase {
         configuration.protocolClasses = [StubURLProtocol.self]
         let session = URLSession(configuration: configuration)
         StubURLProtocol.handler = { request in
-            StubURLProtocol.lastRequestBody = request.httpBody
+            StubURLProtocol.lastRequestBody = StubURLProtocol.body(from: request)
             return Data(#"{"data":{"status":"no_match","reason":"no_candidate"}}"#.utf8)
         }
 
