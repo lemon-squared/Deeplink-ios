@@ -45,7 +45,13 @@ public actor InitialLinkSession {
         didReceiveDirectURL = false
         let outcome = try await client.retryDeferredMatch()
         if didReceiveDirectURL {
-            return resolvedDirectLink
+            if let resolvedDirectLink { return resolvedDirectLink }
+            if let pendingURL {
+                let link = try await client.handleIncomingURL(pendingURL)
+                if let link { resolvedDirectLink = link }
+                return resolvedDirectLink ?? link
+            }
+            return nil
         }
 
         if case .matched(let link) = outcome {
@@ -59,6 +65,17 @@ public actor InitialLinkSession {
 import UIKit
 
 public extension InitialLinkSession {
+    /// Capture a custom-scheme or Universal Link URL supplied during scene launch.
+    func capture(_ context: UIOpenURLContext) {
+        capture(context.url)
+    }
+
+    /// Handle a custom-scheme or Universal Link URL delivered to an active scene.
+    @discardableResult
+    func handle(_ context: UIOpenURLContext) async throws -> DeepLink? {
+        try await handle(context.url)
+    }
+
     /// Capture Universal Link activity supplied during scene or application launch.
     func capture(_ userActivity: NSUserActivity) {
         guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
