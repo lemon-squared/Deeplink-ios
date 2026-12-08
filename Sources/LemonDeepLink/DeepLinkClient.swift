@@ -191,10 +191,10 @@ public actor DeepLinkClient {
     @MainActor
     private static func readClipboardURLFromPasteboard() async -> String? {
         let pasteboard = UIPasteboard.general
-        let pattern: Set<PartialKeyPath<UIPasteboard.DetectedValues>> = [\\.probableWebURL]
+        let pattern: Set<PartialKeyPath<UIPasteboard.DetectedValues>> = [\.probableWebURL]
         do {
             let detected = try await pasteboard.detectedPatterns(for: pattern)
-            guard detected.contains(\\.probableWebURL) else { return nil }
+            guard detected.contains(\.probableWebURL) else { return nil }
             let values = try await pasteboard.detectedValues(for: pattern)
             guard let value = URL(string: values.probableWebURL),
                   ["http", "https"].contains(value.scheme?.lowercased() ?? ""),
