@@ -1,0 +1,77 @@
+import Foundation
+
+/// Coordinates cold-start and runtime URL delivery without taking ownership of app navigation.
+///
+/// Capture launch URLs from AppDelegate/SceneDelegate before resolving the initial link.
+/// Runtime URL callbacks should use `handle(_:)`. If a direct URL arrives while deferred
+/// matching is in flight, the direct URL takes precedence.
+public actor InitialLinkSession {
+    private let client: DeepLinkClient
+    private var pendingURL: URL?
+    private var resolvedDirectLink: DeepLink?
+    private var didReceiveDirectURL = false
+
+    public init(client: DeepLinkClient) {
+        self.client = client
+    }
+
+    /// Store a URL received in launch options or UIScene.ConnectionOptions.
+    /// Call this before `resolveInitialLink()`.
+    public func capture(_ url: URL) {
+        pendingURL = url
+        didReceiveDirectURL = true
+    }
+
+    /// Handle a URL delivered after launch (AppDelegate, SceneDelegate or SwiftUI onOpenURL).
+    @discardableResult
+    public func handle(_ url: URL) async throws -> DeepLink? {
+        pendingURL = url
+        didReceiveDirectURL = true
+        let link = try await client.handleIncomingURL(url)
+        if let link { resolvedDirectLink = link }
+        return link
+    }
+
+    /// Resolves a cold-start URL first, otherwise attempts deferred matching.
+    /// A direct URL received during the deferred request wins over its result.
+    @discardableResult
+    public func resolveInitialLink() async throws -> DeepLink? {
+        if let pendingURL {
+            let link = try await client.handleIncomingURL(pendingURL)
+            if let link { resolvedDirectLink = link }
+            return resolvedDirectLink ?? link
+        }
+
+        didReceiveDirectURL = false
+        let outcome = try await client.retryDeferredMatch()
+        if didReceiveDirectURL {
+            return resolvedDirectLink
+        }
+
+        if case .matched(let link) = outcome {
+            return link
+        }
+        return nil
+    }
+}
+
+#if canImport(UIKit)
+import UIKit
+
+public extension InitialLinkSession {
+    /// Capture Universal Link activity supplied during scene or application launch.
+    func capture(_ userActivity: NSUserActivity) {
+        guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = userActivity.webpageURL else { return }
+        capture(url)
+    }
+
+    /// Handle a Universal Link activity delivered after launch.
+    @discardableResult
+    func handle(_ userActivity: NSUserActivity) async throws -> DeepLink? {
+        guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = userActivity.webpageURL else { return nil }
+        return try await handle(url)
+    }
+}
+#endif
