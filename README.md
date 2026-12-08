@@ -35,7 +35,29 @@ Task {
 }
 ```
 
-Call `handleIncomingURL(_:)` from your Universal Link / URL handling integration. The SDK resolves HTTP(S) links through the API and parses only explicitly configured custom schemes locally. It invokes `onLink`; it never navigates on behalf of the host app.
+Use `InitialLinkSession` to coordinate cold-start and runtime URL delivery without racing deferred matching:
+
+```swift
+let linkSession = InitialLinkSession(client: deepLinkClient)
+
+// AppDelegate / SceneDelegate launch:
+if let url = launchURL {
+    await linkSession.capture(url)
+}
+let initialLink = try await linkSession.resolveInitialLink()
+// Route initialLink in your app if you prefer return-value routing.
+
+// Runtime URL callback:
+let link = try await linkSession.handle(url)
+```
+
+For a SceneDelegate, capture `connectionOptions.urlContexts.first` and/or the
+`NSUserActivity` browsing-web activity before calling `resolveInitialLink()`.
+For SwiftUI, forward `.onOpenURL` URLs to `linkSession.handle(_:) `. For
+AppDelegate Universal Links, forward `NSUserActivity` to the session. Direct
+URLs take precedence if one arrives while deferred matching is in flight.
+
+The SDK resolves HTTP(S) links through the API and parses only explicitly configured custom schemes locally. It invokes `onLink`; it never navigates on behalf of the host app.
 
 Available async operations:
 
