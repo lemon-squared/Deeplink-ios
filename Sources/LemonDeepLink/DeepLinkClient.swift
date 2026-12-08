@@ -66,6 +66,12 @@ public actor DeepLinkClient {
         onLink = handler
     }
 
+    /// Mark a launch URL as pending before deferred matching starts.
+    /// Used by InitialLinkSession when a scene captures its connection options.
+    public func markDirectLinkPending() {
+        didReceiveDirectLink = true
+    }
+
     public func start() {
         guard startupTask == nil else { return }
         startupTask = Task { [weak self] in
