@@ -39,6 +39,42 @@ final class DeepLinkClientTransportTests: XCTestCase {
         XCTAssertEqual(context["clipboardUrl"] as? String, expectedURL)
     }
 
+
+    func testDirectLinkWinsOverDeferredMatchResult() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        StubURLProtocol.handler = { _ in
+            Data(#"{"data":{"status":"matched","link":{"id":"deferred","url":"https://shop.example/deferred","pathname":"/deferred","matchType":"best_effort"}}}"#.utf8)
+        }
+
+        let directDelivery = expectation(description: "direct link delivered")
+        let deferredDelivery = expectation(description: "deferred link must not override direct link")
+        deferredDelivery.isInverted = true
+        let client = try DeepLinkClient(
+            options: DeepLinkOptions(
+                apiBaseURL: URL(string: "https://api.example.com")!,
+                publishableKey: "test_key",
+                customSchemes: ["myapp"]
+            ),
+            session: session,
+            userDefaults: defaults,
+            clipboardURLProvider: { nil }
+        )
+        await client.setLinkHandler { link in
+            if link.id == "scheme:myapp" { directDelivery.fulfill() }
+            if link.id == "deferred" { deferredDelivery.fulfill() }
+        }
+
+        _ = try await client.handleIncomingURL(URL(string: "myapp://product/42")!)
+        let outcome = try await client.retryDeferredMatch()
+        if case .matched = outcome {} else { XCTFail("Expected the API's matched result") }
+
+        await fulfillment(of: [directDelivery], timeout: 1)
+        await fulfillment(of: [deferredDelivery], timeout: 0.25)
+    }
+
     func testInvalidClipboardCandidateIsNotSent() async throws {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let configuration = URLSessionConfiguration.ephemeral
