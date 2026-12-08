@@ -114,7 +114,7 @@ private final class StubURLProtocol: URLProtocol {
         defer { stream.close() }
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4_096)
-        while stream.hasBytesAvailable {
+        while true {
             let count = stream.read(&buffer, maxLength: buffer.count)
             if count <= 0 { break }
             data.append(contentsOf: buffer.prefix(count))
