@@ -32,6 +32,9 @@ public actor DeepLinkClient {
     private var startupTask: Task<Void, Never>?
     private var didReadClipboard = false
     private var cachedClipboardURL: String?
+    private var didReceiveDirectLink = false
+    private var lastIncomingURL: String?
+    private var lastIncomingAt: Date?
 
     /// Called when an initial or deferred link has been resolved. Navigation remains the host app's responsibility.
     public var onLink: (@MainActor @Sendable (DeepLink) -> Void)?
@@ -80,6 +83,20 @@ public actor DeepLinkClient {
 
     public func handleIncomingURL(_ url: URL) async throws -> DeepLink? {
         let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" || options.customSchemes.contains(scheme) else {
+            throw DeepLinkError.invalidConfiguration
+        }
+        let now = Date()
+        if lastIncomingURL == url.absoluteString,
+           let lastIncomingAt,
+           now.timeIntervalSince(lastIncomingAt) < 1.5 {
+            return nil
+        }
+        lastIncomingURL = url.absoluteString
+        lastIncomingAt = now
+        // A direct app/universal link always wins over an in-flight deferred match.
+        didReceiveDirectLink = true
+
         let link: DeepLink?
         if scheme == "http" || scheme == "https" {
             link = try await resolve(url: url)
@@ -226,7 +243,7 @@ public actor DeepLinkClient {
                 try await Task.sleep(nanoseconds: UInt64(max(250, delay)) * 1_000_000)
                 continue
             }
-            if case .matched(let link) = outcome { deliver(link) }
+            if case .matched(let link) = outcome, !didReceiveDirectLink { deliver(link) }
             return outcome
         }
         return .noMatch(reason: "no_candidate")
