@@ -17,9 +17,10 @@ public actor InitialLinkSession {
 
     /// Store a URL received in launch options or UIScene.ConnectionOptions.
     /// Call this before `resolveInitialLink()`.
-    public func capture(_ url: URL) {
+    public func capture(_ url: URL) async {
         pendingURL = url
         didReceiveDirectURL = true
+        await client.markDirectLinkPending()
     }
 
     /// Handle a URL delivered after launch (AppDelegate, SceneDelegate or SwiftUI onOpenURL).
@@ -66,8 +67,8 @@ import UIKit
 
 public extension InitialLinkSession {
     /// Capture a custom-scheme or Universal Link URL supplied during scene launch.
-    func capture(_ context: UIOpenURLContext) {
-        capture(context.url)
+    func capture(_ context: UIOpenURLContext) async {
+        await capture(context.url)
     }
 
     /// Handle a custom-scheme or Universal Link URL delivered to an active scene.
@@ -77,10 +78,10 @@ public extension InitialLinkSession {
     }
 
     /// Capture Universal Link activity supplied during scene or application launch.
-    func capture(_ userActivity: NSUserActivity) {
+    func capture(_ userActivity: NSUserActivity) async {
         guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
               let url = userActivity.webpageURL else { return }
-        capture(url)
+        await capture(url)
     }
 
     /// Handle a Universal Link activity delivered after launch.
